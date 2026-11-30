@@ -122,6 +122,8 @@
         .contact-box { text-align: left; border: 2px solid var(--line); border-radius: 14px; padding: 1.1rem; margin-top: 1.25rem; }
         .contact-box h3 { color: var(--navy); font-size: 1.02rem; font-weight: 800; text-align: center; margin-bottom: 0.4rem; }
         .contact-box p { text-align: center; font-size: 0.88rem; }
+        /* O telefone/horário só aparece para a unidade Digital School. */
+        .contato-digital { display: none; }
         .contact-item { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; background: var(--bg); border-radius: 10px; padding: 0.65rem 0.9rem; margin: 0.6rem 0; font-size: 0.9rem; }
         .contact-label { font-weight: 600; color: var(--navy); }
         .contact-value { font-weight: 800; color: var(--red-dark); }
@@ -359,12 +361,15 @@
 
         <div class="contact-box">
             <h3>❓ Dúvidas? Estamos aqui para ajudar!</h3>
-            <p>Entre em contato com a nossa equipe:</p>
-            <div class="contact-item">
-                <span class="contact-label">📞 Ligações e WhatsApp:</span>
-                <span class="contact-value" data-cfg="telefone"></span>
+            <p class="contato-unidade">Entre em contato com a sua escola para mais informações.</p>
+            <div class="contato-digital">
+                <p>Entre em contato com a nossa equipe:</p>
+                <div class="contact-item">
+                    <span class="contact-label">📞 Ligações e WhatsApp:</span>
+                    <span class="contact-value" data-cfg="telefone"></span>
+                </div>
+                <p>Atendemos de segunda a sexta, das 9h às 20h. Sábado, das 9h às 13h.</p>
             </div>
-            <p>Atendemos de segunda a sexta, das 9h às 20h. Sábado, das 9h às 13h.</p>
         </div>
     </div>
 
@@ -376,12 +381,15 @@
         <div class="highlight-box">🚀 Fique atento ao seu e-mail! Se você já garantiu a sua inscrição, os detalhes de acesso e início das aulas já foram enviados para lá.</div>
         <div class="contact-box">
             <h3>❓ Perdeu o prazo ou precisa de ajuda?</h3>
-            <p>Entre em contato com a nossa equipe:</p>
-            <div class="contact-item">
-                <span class="contact-label">📞 Ligações e WhatsApp:</span>
-                <span class="contact-value" data-cfg="telefone"></span>
+            <p class="contato-unidade">Entre em contato com a sua escola para mais informações.</p>
+            <div class="contato-digital">
+                <p>Entre em contato com a nossa equipe:</p>
+                <div class="contact-item">
+                    <span class="contact-label">📞 Ligações e WhatsApp:</span>
+                    <span class="contact-value" data-cfg="telefone"></span>
+                </div>
+                <p>Atendemos de segunda a sexta, das 9h às 20h. Sábado, das 9h às 13h.</p>
             </div>
-            <p>Atendemos de segunda a sexta, das 9h às 20h. Sábado, das 9h às 13h.</p>
         </div>
     </div>
 
@@ -444,8 +452,38 @@
 
         function aplicarConfig() {
             MES_ABREV = MES_COLONIA.slice(0, 3) + '-' + String(ANO_COLONIA).slice(-2);
-            const valores = { mesAno: MES_COLONIA + ' ' + ANO_COLONIA, ano: ANO_COLONIA, telefone: TELEFONE_CONTATO };
-            document.querySelectorAll('[data-cfg]').forEach(function(el) { el.textContent = valores[el.dataset.cfg]; });
+            const valores = { mesAno: MES_COLONIA + ' ' + ANO_COLONIA, ano: ANO_COLONIA };
+            document.querySelectorAll('[data-cfg]').forEach(function(el) {
+                if (valores[el.dataset.cfg] != null) el.textContent = valores[el.dataset.cfg];
+            });
+        }
+
+        function unidadeAtualSlug() {
+            const params = new URLSearchParams(window.location.search);
+            return normalizarSlug(params.get('unidade') || params.get('u'));
+        }
+
+        function ehDigitalSchool(nomeOuSlug) {
+            return normalizarSlug(nomeOuSlug) === 'digital-school';
+        }
+
+        // Só a unidade Digital School vê o telefone/horário de atendimento.
+        // As demais unidades são orientadas a falar com a própria escola.
+        function aplicarContatoUnidade() {
+            const slug = unidadeAtualSlug();
+            const nome = UNIDADES[slug] || '';
+            const digital = ehDigitalSchool(nome) || ehDigitalSchool(slug);
+            document.querySelectorAll('.contato-digital').forEach(function(el) {
+                el.style.display = digital ? 'block' : 'none';
+            });
+            document.querySelectorAll('.contato-unidade').forEach(function(el) {
+                el.style.display = digital ? 'none' : 'block';
+            });
+            if (digital) {
+                document.querySelectorAll('[data-cfg="telefone"]').forEach(function(el) {
+                    el.textContent = TELEFONE_CONTATO;
+                });
+            }
         }
 
         function parseUnidades(txt) {
@@ -475,7 +513,7 @@
         }
 
         // URL do Web App do Google Apps Script (termina em /exec)
-        const API_URL = 'https://script.google.com/macros/s/AKfycbwOnF_UFt7B9ba0mQbGFS6cEs-GIG74DwX3V3Tp4XcJYsUtofg16veiVeHnb0cIUvEkmA/exec';
+        const API_URL = 'https://script.google.com/macros/s/AKfycbxWnJZqX9YPiyEy0VoZS7SW0y5bO9-MErHJoIMboqwq__GKaDS0ZL3Xm84hhjNjPizJDg/exec';
 
         function carregarConfig() {
             return fetch(API_URL + '?action=config')
@@ -499,8 +537,13 @@
         document.addEventListener('DOMContentLoaded', function() {
     carregarConfig().then(function() {
         aplicarConfig();
+        aplicarContatoUnidade();
         const loadingScreen = document.getElementById('loadingScreen');
         if (loadingScreen) loadingScreen.style.display = 'none';
+
+            // Unidade: vem da URL (?unidade=conecta). Cada unidade tem o seu link.
+            const params = new URLSearchParams(window.location.search);
+            const unidadeNome = UNIDADES[normalizarSlug(params.get('unidade') || params.get('u'))];
 
             if (!INSCRICOES_ABERTAS) {
                 document.getElementById('mainContainer').style.display = 'none';
@@ -509,10 +552,6 @@
                 return;
             }
 
-            
-            // Unidade: vem da URL (?unidade=conecta). Cada unidade tem o seu link.
-            const params = new URLSearchParams(window.location.search);
-            const unidadeNome = UNIDADES[normalizarSlug(params.get('unidade') || params.get('u'))];
             if (!unidadeNome) {
                 document.getElementById('mainContainer').style.display = 'none';
                 document.getElementById('linkInvalido').style.display = 'block';
