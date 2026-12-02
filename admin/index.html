@@ -420,6 +420,12 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
         .presenca.presente { background: var(--badge-green-bg); color: var(--badge-green-tx); }
         .presenca.faltou { background: var(--badge-red-bg); color: var(--badge-red-tx); }
         .presenca.outro { background: var(--surface-2); color: var(--ink); }
+        .presenca-resumo { display: inline-block; align-self: center; font-size: 0.66rem; font-weight: 700; color: var(--muted); background: var(--surface-2); border-radius: 6px; padding: 0.05rem 0.35rem; }
+        .presenca-toggle { display: inline-flex; align-items: center; justify-content: center; width: 1.2rem; height: 1.2rem; vertical-align: middle; }
+        .presenca-toggle input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; cursor: pointer; }
+        .presenca-spinner { display: none; width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: var(--red); border-radius: 50%; animation: presenca-spin 0.7s linear infinite; }
+        .presenca-spinner.on { display: inline-block; }
+        @keyframes presenca-spin { to { transform: rotate(360deg); } }
         .inscrito-info .l2 { color: var(--muted); font-size: 0.75rem; margin-top: 0.1rem; word-break: break-all; }
 
         @media (max-width: 639px) {
@@ -1206,11 +1212,11 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
     //  CONFIGURAÇÃO
     // ==============================================================
     // Mesma URL do Web App do formulário (o roteamento ?api=admin vai no corpo do POST)
-    const API_URL = 'https://script.google.com/macros/s/AKfycbwOnF_UFt7B9ba0mQbGFS6cEs-GIG74DwX3V3Tp4XcJYsUtofg16veiVeHnb0cIUvEkmA/exec';
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxWnJZqX9YPiyEy0VoZS7SW0y5bO9-MErHJoIMboqwq__GKaDS0ZL3Xm84hhjNjPizJDg/exec';
     const TOKEN_KEY = 'cf_admin_token';
 
     // Versão do painel (index.html) — mostrada na barra superior e no menu lateral. Suba a cada mudança publicada.
-    const PAINEL_VERSAO = '1.42';
+    const PAINEL_VERSAO = '1.49';
     const elPainelVersao = document.getElementById('painelVersao');
     if (elPainelVersao) elPainelVersao.textContent = 'Painel v' + PAINEL_VERSAO;
     const elPainelVersaoSide = document.getElementById('painelVersaoSide');
@@ -1834,6 +1840,9 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
             state.cursos = cursos.cursos || [];
             state.inscritos = inscritos.inscritos || [];
             renderTudo();
+            if (turmas.renomeadas) {
+                toast(turmas.renomeadas + ' turma(s) tiveram o nome/horário padronizados para o aluno automaticamente.', 'aviso');
+            }
             return true;
         })
         .catch(err => {
@@ -2051,7 +2060,7 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
                             sala: String(t.salaZoom || '').trim(),
                             link: String(t.link || '').trim(),
                             linkMaterial: (function() { const c = (state.cursos || []).find(x => x.nome === (t.curso || '')); if (!c || !c.aulas) return ''; const aa = c.aulas.find(x => x.n === a); return aa ? String(aa.link || '').trim() : ''; })(),
-                            horario: t.horario,
+                            horario: (t.horarioInicio || '') + (t.horarioTermino ? ' - ' + t.horarioTermino : ''),
                             item: t, aula: a, professor: profAula
                         });
                     }
@@ -2554,6 +2563,8 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
             };
             bloco.querySelector('.a-data').addEventListener('change', validar);
             [hi, mi, hf, mf].forEach(s => s.addEventListener('change', validar));
+            bloco.querySelector('.a-data').addEventListener('change', atualizarPreviaTurma);
+            [hi, mi, hf, mf].forEach(s => s.addEventListener('change', atualizarPreviaTurma));
         }
         aplicarVisibilidadeProfAula();
         atualizarProfSalaTurma();
@@ -2823,21 +2834,135 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
         }
     });
 
-    // prévia do nome gerado (regra 6.2)
+    // prévia do nome/horário que o aluno verá, juntando aulas consecutivas
+    function normalizarHoraPreview_(s) {
+        const m = String(s || '').match(/^(\d{1,2}):(\d{2})$/);
+        return m ? (String(parseInt(m[1], 10)).padStart(2, '0') + ':' + m[2]) : '';
+    }
+    function resumirHorarioPreview_(aulas, ctx) {
+        const validas = (aulas || []).map(a => ({
+            data: String(a.data == null ? '' : a.data).trim(),
+            ini: normalizarHoraPreview_(a.horarioInicio),
+            fim: normalizarHoraPreview_(a.horarioTermino)
+        })).filter(a => a.data && a.ini && a.fim);
+        if (!validas.length) return { texto: '', nome: '' };
+        const porDia = {};
+        validas.forEach(a => { (porDia[a.data] = porDia[a.data] || []).push(a); });
+        const dias = Object.keys(porDia).sort((a, b) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0)).map(dia => {
+            const lista = porDia[dia].slice().sort((a, b) => minutosStr(a.ini) - minutosStr(b.ini));
+            const blocos = [];
+            lista.forEach(a => {
+                const ini = minutosStr(a.ini), fim = minutosStr(a.fim);
+                const ult = blocos.length ? blocos[blocos.length - 1] : null;
+                if (ult && ini <= minutosStr(ult.fim)) {
+                    if (fim > minutosStr(ult.fim)) ult.fim = a.fim;
+                    ult.aulas++;
+                } else {
+                    blocos.push({ ini: a.ini, fim: a.fim, aulas: 1 });
+                }
+            });
+            const d = dataDoDia(ctx, parseInt(dia, 10));
+            return { dia: d ? capitalizar(DIAS_CURTOS[d.getDay()]) : String(dia), numero: String(dia), blocos };
+        });
+        const totalDia = d => d.blocos.reduce((s, b) => s + b.aulas, 0);
+        const textoDia = d => {
+            if (d.blocos.length === 1) {
+                const b = d.blocos[0];
+                return b.aulas > 1
+                    ? (b.ini + ' - ' + b.fim + ' (' + b.aulas + ' aulas seguidas)')
+                    : (b.ini + ' - ' + b.fim);
+            }
+            return totalDia(d) + ' aulas: ' + d.blocos.map(b => b.ini + ' - ' + b.fim + (b.aulas > 1 ? ' (' + b.aulas + ' seguidas)' : '')).join(' e ');
+        };
+        const nomeDia = d => d.blocos.map(b => b.ini + '-' + b.fim).join(' e ');
+        const assinatura = d => d.blocos.map(b => b.ini + '-' + b.fim + '/' + b.aulas).join('|');
+        const todasIguais = dias.every(d => assinatura(d) === assinatura(dias[0]));
+        if (todasIguais) return { texto: textoDia(dias[0]), nome: nomeDia(dias[0]) };
+        return {
+            texto: dias.map(d => d.dia + ' ' + d.numero + ': ' + textoDia(d)).join('; '),
+            nome: dias.map(d => d.dia + ' ' + d.numero + ' ' + nomeDia(d)).join('; ')
+        };
+    }
+    function removerResumoTurmaDoNomePreview_(nome) {
+        const s = String(nome || '').trim();
+        if (!s) return s;
+        const posFecha = s.lastIndexOf(')');
+        if (posFecha < 0) {
+            const m = s.match(/\s*·\s*((?:\d{1,2}:\d{2}|(?:dom|seg|ter|qua|qui|sex|sáb)\b)[^·]*)$/i);
+            return m ? s.slice(0, m.index).trim() : s;
+        }
+        const posSep = s.lastIndexOf(' · ', posFecha);
+        if (posSep < 0) return s;
+        const segmento = s.slice(posSep + 3, posFecha);
+        const pareceHorario = /^\d{1,2}:\d{2}/.test(segmento) || /^(dom|seg|ter|qua|qui|sex|sáb)\b/i.test(segmento);
+        if (!pareceHorario) return s;
+        return s.slice(0, posSep) + ')';
+    }
+    function inserirResumoTurmaNoNomePreview_(nomeBase, resumoNome) {
+        const base = String(nomeBase || '').trim();
+        const resumo = String(resumoNome || '').trim();
+        if (!base) return resumo;
+        if (!resumo) return base;
+        if (/\)\s*$/.test(base)) return base.replace(/\)\s*$/, ' · ' + resumo + ')');
+        return base + ' · ' + resumo;
+    }
+    function adicionarContadorPreview_(nome, k) {
+        const base = String(nome || '').trim();
+        if (/\(\d+\)\s*\)\s*$/.test(base)) return base.replace(/\(\d+\)\s*\)\s*$/, '(' + k + '))');
+        if (/\)\s*$/.test(base)) return base.replace(/\)\s*$/, ' (' + k + '))');
+        return base + ' (' + k + ')';
+    }
+    function nomeTurmaPreviewUnico(base) {
+        const usados = {};
+        (state.turmas || []).forEach(t => { if (t.id !== state.turmaEditando) usados[t.nome] = true; });
+        let nome = base, k = 2;
+        while (usados[nome]) { nome = adicionarContadorPreview_(base, k); k++; }
+        return nome;
+    }
     function atualizarPreviaTurma() {
         const ctx = contextoColonia();
         const curso = $('t_curso').value.trim();
-        const hi = horarioTurma.inicio.get(), ht = horarioTurma.fim.get();
         const datas = [...modalT.datas].sort((a, b) => a - b);
+        const aulasForm = coletarAulasDoFormulario();
+        const aulas = Object.keys(aulasForm).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map(n => aulasForm[n]);
+        const dist = distribuirAulasPorDia(aulas.length, datas.length);
+        const paraResumo = aulas.map((a, i) => ({
+            data: a.data || (datas[dist[i]] != null ? String(datas[dist[i]]) : ''),
+            horarioInicio: a.horarioInicio,
+            horarioTermino: a.horarioTermino
+        }));
+        let resumo = resumirHorarioPreview_(paraResumo, ctx);
+        let hi = horarioTurma.inicio.get(), ht = horarioTurma.fim.get();
+        if (!resumo.texto) {
+            const bloco = document.querySelector('#t_aulasContainer .aula-curso-bloco');
+            if (bloco) {
+                const h = bloco.querySelector('.a-inicio-hora'), mi = bloco.querySelector('.a-inicio-min');
+                const hf = bloco.querySelector('.a-fim-hora'), mf = bloco.querySelector('.a-fim-min');
+                if (!hi && h && mi && h.value && mi.value) hi = h.value + ':' + mi.value;
+                if (!ht && hf && mf && hf.value && mf.value) ht = hf.value + ':' + mf.value;
+            }
+            hi = normalizarHoraPreview_(hi);
+            ht = normalizarHoraPreview_(ht);
+            if (hi && ht) resumo = { texto: hi + ' - ' + ht, nome: hi + '-' + ht };
+        }
         let sufixo;
         if ($('t_sufixo').value.trim()) sufixo = $('t_sufixo').value.trim();
         else if (datas.length && ctx.inicio) sufixo = sufixoAutomatico(ctx, datas);
         const el = $('t_previa');
-        if (!curso || !datas.length || !hi || !ht) {
+        if (!curso || !datas.length || !resumo.texto) {
             el.innerHTML = '<span class="sem-nome">Preencha curso, datas e horários para ver o nome que será gerado.</span>';
             return;
         }
-        el.innerHTML = 'Nome gerado: <b>' + esc(curso + ' (' + sufixo + ') - ' + hi + ' - ' + ht) + '</b>' +
+        const nomeAtual = state.turmaEditando
+            ? ((state.turmas || []).find(t => t.id === state.turmaEditando) || {}).nome || ''
+            : '';
+        const nomeBaseOriginal = state.turmaEditando && nomeAtual
+            ? removerResumoTurmaDoNomePreview_(nomeAtual)
+            : (curso + ' (' + sufixo + ')');
+        const nomeComResumo = inserirResumoTurmaNoNomePreview_(nomeBaseOriginal, resumo.nome);
+        const nomeGerado = nomeTurmaPreviewUnico(nomeComResumo);
+        el.innerHTML = 'Nome gerado: <b>' + esc(nomeGerado) + '</b>' +
+            '<br><span class="sem-nome">Horário para o aluno: <b>' + esc(resumo.texto) + '</b></span>' +
             ($('t_sufixo').value.trim() ? ' <span class="sem-nome">(sufixo manual)</span>' : '');
     }
     ['t_curso', 't_sufixo'].forEach(id => {
@@ -4063,7 +4188,7 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
                     <td class="mono">${idx + 1}</td>
                     <td style="word-break:break-word">${esc(al.aluno)}<div class="t-sub">${esc(al.telefone || '')}</div></td>
                     <td>${esc(al.unidade || '—')}</td>
-                    <td><input type="checkbox" ${checked ? 'checked' : ''} onchange="marcarPresencaRelatorio(${al.linha}, this.checked)"></td>
+                    <td style="text-align:center"><span class="presenca-toggle"><input type="checkbox" ${checked ? 'checked' : ''} onchange="marcarPresencaRelatorio(${al.linha}, this)"><span class="presenca-spinner"></span></span></td>
                 </tr>`;
             });
             linhas += '</tbody></table></div>';
@@ -4074,17 +4199,36 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
         }).catch(err => toast(err.message, 'erro')).finally(() => { const o = $('loadingOverlay'); if (o) o.classList.remove('on'); });
     };
 
-    window.marcarPresencaRelatorio = function(linhaAluno, presente) {
-        apiCall('admin_marcar_presenca', { idTurma: state.relatorioTurma, aula: state.relatorioAula, linhaAluno: linhaAluno, status: presente ? 'P' : '' })
+    window.marcarPresencaRelatorio = function(linhaAluno, cb) {
+        if (!cb || cb.dataset.saving === '1') return;
+        const desejado = cb.checked;
+        const anterior = !desejado;
+        const wrapper = cb.closest('.presenca-toggle');
+        const spinner = wrapper ? wrapper.querySelector('.presenca-spinner') : null;
+        cb.dataset.saving = '1';
+        cb.style.display = 'none';
+        if (spinner) spinner.classList.add('on');
+        apiCall('admin_marcar_presenca', { idTurma: state.relatorioTurma, aula: state.relatorioAula, linhaAluno: linhaAluno, status: desejado ? 'P' : '' })
             .then(() => {
-                const al = (state.relatorioAlunos || []).find(a => a.linha === linhaAluno);
-                if (al) {
-                    if (!al.presencas) al.presencas = [];
-                    while (al.presencas.length <= state.relatorioAula - 1) al.presencas.push('');
-                    al.presencas[state.relatorioAula - 1] = presente ? 'P' : '';
-                }
+                cb.checked = desejado;
+                try {
+                    const al = (state.relatorioAlunos || []).find(a => a.linha === linhaAluno);
+                    if (al) {
+                        if (!al.presencas) al.presencas = [];
+                        while (al.presencas.length <= state.relatorioAula - 1) al.presencas.push('');
+                        al.presencas[state.relatorioAula - 1] = desejado ? 'P' : '';
+                    }
+                } catch (e) { /* estado local apenas */ }
             })
-            .catch(err => toast(err.message, 'erro'));
+            .catch(err => {
+                cb.checked = anterior;
+                toast(err.message, 'erro');
+            })
+            .finally(() => {
+                if (spinner) spinner.classList.remove('on');
+                cb.style.display = '';
+                delete cb.dataset.saving;
+            });
     };
 
     window.copiarAvisoFaltantes = function() {
@@ -4098,31 +4242,37 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
             const u = String(al.unidade || '').toLowerCase();
             return u.includes('digital');
         });
-        if (!faltantes.length) { toast('Nenhum faltante da Digital School.', 'ok'); return; }
-        const nomeTurma = t ? t.nome : '';
-        const link = t ? (t.link || '') : '';
-        const horario = t ? (t.horario || '') : '';
-        const conteudo = (t && t.conteudos) ? ((t.conteudos.find(c => c.n === aula) || {}).conteudo || '') : '';
-        const texto = 'Turma: ' + nomeTurma + '\\n' +
-            'Aula: ' + aula + (conteudo ? ' — ' + conteudo : '') + '\\n' +
-            'Horário: ' + horario + '\\n' +
-            'Link da aula: ' + (link || '(a combinar)') + '\\n\\n' +
-            'Alunos faltantes (Digital School) — favor fazer rechamada/contato:\\n' +
-            faltantes.map(f => '• ' + f.aluno + ' — ' + (f.telefone || '(sem telefone)')).join('\\n') + '\\n\\n' +
-            'Por favor, entrem em contato com esses alunos para rechamada.';
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(texto).then(() => toast('Aviso copiado para a área de transferência.', 'ok')).catch(() => fallbackCopy(texto));
+        let texto, mensagem;
+        if (!faltantes.length) {
+            texto = ' ';
+            mensagem = 'Nenhum faltante da Digital School. Área de transferência limpa.';
         } else {
-            fallbackCopy(texto);
+            const nomeTurma = t ? t.nome : '';
+            const link = t ? (t.link || '') : '';
+            const horario = t ? (t.horario || '') : '';
+            const conteudo = (t && t.conteudos) ? ((t.conteudos.find(c => c.n === aula) || {}).conteudo || '') : '';
+            texto = 'Turma: ' + nomeTurma + '\n' +
+                'Aula: ' + aula + (conteudo ? ' — ' + conteudo : '') + '\n' +
+                'Horário: ' + horario + '\n' +
+                'Link da aula: ' + (link || '(a combinar)') + '\n\n' +
+                'Alunos faltantes (Digital School) — favor fazer rechamada/contato:\n' +
+                faltantes.map(f => '• ' + f.aluno + ' — ' + (f.telefone || '(sem telefone)')).join('\n') + '\n\n' +
+                'Por favor, entrem em contato com esses alunos para rechamada.';
+            mensagem = 'Aviso copiado para a área de transferência.';
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(texto).then(() => toast(mensagem, 'ok')).catch(() => fallbackCopy(texto, mensagem));
+        } else {
+            fallbackCopy(texto, mensagem);
         }
     };
 
-    function fallbackCopy(texto) {
+    function fallbackCopy(texto, mensagem) {
         const ta = document.createElement('textarea');
         ta.value = texto;
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand('copy'); toast('Aviso copiado.', 'ok'); } catch (e) { toast('Não foi possível copiar.', 'erro'); }
+        try { document.execCommand('copy'); toast(mensagem || 'Aviso copiado.', 'ok'); } catch (e) { toast('Não foi possível copiar.', 'erro'); }
         document.body.removeChild(ta);
     }
 
@@ -4494,10 +4644,34 @@ $('btnAddAulaCurso').addEventListener('click', () => addLinhaCurso());
         if (/^(Sim|Enviado)/i.test(s)) return '<span class="badge ok">Enviado</span>';
         return '<span class="badge fechadas">' + esc(s) + '</span>';
     }
+    function classificarPresenca(v) {
+        const s = String(v || '').trim();
+        if (!s) return 'outro';
+        if (/^(p|presente|present)$/i.test(s)) return 'presente';
+        if (/falt|ausente|justif|^f$/i.test(s)) return 'faltou';
+        return 'outro';
+    }
     function chipPresenca(v, n) {
         const s = String(v || '').trim();
-        const cls = /presente/i.test(s) ? 'presente' : (/falt|justif/i.test(s) ? 'faltou' : 'outro');
-        return '<span class="presenca ' + cls + '" title="Aula ' + n + (s ? ': ' + esc(s) : ': sem registro') + '">A' + n + '</span>';
+        const cls = classificarPresenca(s);
+        const rotulo = cls === 'presente' ? 'presente' : (!s ? 'sem registro' : s);
+        return '<span class="presenca ' + cls + '" title="Aula ' + n + ': ' + esc(rotulo) + '">A' + n + '</span>';
+    }
+    function totalAulasInscrito(x) {
+        const nome = String((x && x.turma) || '').trim().toLowerCase();
+        const t = (state.turmas || []).find(function(t) {
+            return String(t.nome || '').trim().toLowerCase() === nome;
+        });
+        const daTurma = t && Array.isArray(t.aulas) ? t.aulas.length : 0;
+        const disponiveis = ((x && x.presencas) || []).length;
+        return daTurma > 0 ? Math.min(daTurma, disponiveis) : disponiveis;
+    }
+    function chipsPresencaInscrito(x) {
+        const total = totalAulasInscrito(x);
+        const arr = ((x && x.presencas) || []).slice(0, total);
+        const presentes = arr.filter(function(v) { return classificarPresenca(v) === 'presente'; }).length;
+        const chips = arr.map(function(v, n) { return chipPresenca(v, n + 1); }).join('');
+        return chips + '<span class="presenca-resumo" title="' + presentes + ' presença(s) de ' + total + ' aula(s)">' + presentes + '/' + total + '</span>';
     }
 
     function inscritosFiltrados() {
@@ -4537,7 +4711,7 @@ $('btnAddAulaCurso').addEventListener('click', () => addLinhaCurso());
             <td><div class="t-sub">${esc(x.unidade || '')}</div></td>
             <td class="mono t-sub">${esc(x.timestamp || '')}</td>
             <td>${badgeEmail(x.emailEnviado)}</td>
-            <td><div class="presencas">${x.presencas.map((v, n) => chipPresenca(v, n + 1)).join('')}</div></td>
+            <td><div class="presencas">${chipsPresencaInscrito(x)}</div></td>
             <td class="acoes">
                 <button type="button" class="btn-icon" title="Reenviar e-mail" onclick="reenviarEmailInscrito(${x.id})">✉️</button>
                 <button type="button" class="btn-icon" title="Editar" onclick="abrirInscrito(${x.id})">✏️</button>
@@ -4552,7 +4726,7 @@ $('btnAddAulaCurso').addEventListener('click', () => addLinhaCurso());
                 <div class="meta"><b>E-mail:</b> ${esc(x.email || '')}</div>
                 <div class="meta"><b>Turma:</b> ${esc(x.turma || '')} · ${esc(x.periodo || '')} · ${esc(x.idade || '')}</div>
                 <div class="meta"><b>Unidade:</b> ${esc(x.unidade || '')} · <b>Inscrição:</b> ${esc(x.timestamp || '')}</div>
-                <div class="meta"><b>Aulas:</b> <span class="presencas">${x.presencas.map((v, n) => chipPresenca(v, n + 1)).join('')}</span></div>
+                <div class="meta"><b>Aulas:</b> <span class="presencas">${chipsPresencaInscrito(x)}</span></div>
             </div>
             <div class="acoes-linha">
                 <button type="button" class="btn btn-outline btn-sm" onclick="reenviarEmailInscrito(${x.id})">✉️ E-mail</button>
@@ -4588,7 +4762,7 @@ $('btnAddAulaCurso').addEventListener('click', () => addLinhaCurso());
         $('i_turma').innerHTML = '<option value="" disabled>Selecione</option>' + state.turmas.map(t => {
             const cheia = t.inscricoes >= t.totalVagas;
             const atual = x && String(x.turma || '').trim() === t.nome;
-            return `<option value="${esc(t.nome)}"${(cheia && !atual) ? ' disabled' : ''}${atual ? ' selected' : ''}>${esc(t.nome)} · ${esc(t.horario)} · ${t.inscricoes}/${t.totalVagas}${cheia ? ' (lotada)' : ''}</option>`;
+            return `<option value="${esc(t.nome)}"${(cheia && !atual) ? ' disabled' : ''}${atual ? ' selected' : ''}>${esc(t.nome)} · ${t.inscricoes}/${t.totalVagas}${cheia ? ' (lotada)' : ''}</option>`;
         }).join('');
         if (x && x.turma && !state.turmas.some(t => t.nome === x.turma)) {
             $('i_turma').insertAdjacentHTML('beforeend', `<option value="${esc(x.turma)}" selected>${esc(x.turma)} (turma arquivada)</option>`);
