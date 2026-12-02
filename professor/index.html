@@ -413,6 +413,11 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
         .presenca.presente { background: var(--badge-green-bg); color: var(--badge-green-tx); }
         .presenca.faltou { background: var(--badge-red-bg); color: var(--badge-red-tx); }
         .presenca.outro { background: var(--surface-2); color: var(--ink); }
+        .presenca-toggle { display: inline-flex; align-items: center; justify-content: center; width: 1.2rem; height: 1.2rem; vertical-align: middle; }
+        .presenca-toggle input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; cursor: pointer; }
+        .presenca-spinner { display: none; width: 1rem; height: 1rem; border: 2px solid var(--line); border-top-color: var(--red); border-radius: 50%; animation: presenca-spin 0.7s linear infinite; }
+        .presenca-spinner.on { display: inline-block; }
+        @keyframes presenca-spin { to { transform: rotate(360deg); } }
         .inscrito-info .l2 { color: var(--muted); font-size: 0.75rem; margin-top: 0.1rem; word-break: break-all; }
 
         @media (max-width: 639px) {
@@ -585,7 +590,7 @@ body:has(dialog[open]), html:has(dialog[open]) { overflow: hidden; }
 
     <script>
 'use strict';
-const API_URL = 'https://script.google.com/macros/s/AKfycbwOnF_UFt7B9ba0mQbGFS6cEs-GIG74DwX3V3Tp4XcJYsUtofg16veiVeHnb0cIUvEkmA/exec';
+const API_URL = 'https://script.google.com/macros/s/AKfycbxWnJZqX9YPiyEy0VoZS7SW0y5bO9-MErHJoIMboqwq__GKaDS0ZL3Xm84hhjNjPizJDg/exec';
 const TOKEN_KEY = 'cf_prof_token';
 const state = { token: localStorage.getItem(TOKEN_KEY) || '', nome: '', usuario: '', agenda: [], ctx: null, resumo: null, dashDia: null, dashSemanaInicio: null, viewAtual: 'dashboard', plantoesDia: null, plantoesSemanaInicio: null, plantoesDatas: [], plantoesLista: null, cursos: null, cursoSelecionado: null, turmas: null, turmaSelecionada: null, turmaDetalhe: null, inscritos: null, inscritosFiltro: { busca: '', turma: '', unidade: '' }, relatorioTurma: null, relatorioAula: null, relatorioAlunos: [], relatorioTurmaInfo: null };
 
@@ -1559,7 +1564,7 @@ window.abrirRelatorio = function(idTurma, aula) {
                 <td class="mono">${idx + 1}</td>
                 <td style="word-break:break-word">${esc(al.aluno)}<div class="t-sub">${esc(al.telefone || '')}</div></td>
                 <td>${esc(al.unidade || '—')}</td>
-                <td><input type="checkbox" ${checked ? 'checked' : ''} onchange="marcarPresencaRelatorio(${al.linha}, this.checked)"></td>
+                <td style="text-align:center"><span class="presenca-toggle"><input type="checkbox" ${checked ? 'checked' : ''} onchange="marcarPresencaRelatorio(${al.linha}, this)"><span class="presenca-spinner"></span></span></td>
             </tr>`;
         });
         linhas += '</tbody></table></div>';
@@ -1570,26 +1575,42 @@ window.abrirRelatorio = function(idTurma, aula) {
     }).catch(err => toast(err.message, 'erro')).finally(() => { const o = $('loadingOverlay'); if (o) o.classList.remove('on'); });
 };
 
-window.marcarPresencaRelatorio = function(linhaAluno, presente) {
-    apiCall('prof_marcar_presenca', { idTurma: state.relatorioTurma, aula: state.relatorioAula, linhaAluno: linhaAluno, status: presente ? 'P' : '' })
+window.marcarPresencaRelatorio = function(linhaAluno, cb) {
+    if (!cb || cb.dataset.saving === '1') return;
+    const desejado = cb.checked;
+    const anterior = !desejado;
+    const wrapper = cb.closest('.presenca-toggle');
+    const spinner = wrapper ? wrapper.querySelector('.presenca-spinner') : null;
+    cb.dataset.saving = '1';
+    cb.style.display = 'none';
+    if (spinner) spinner.classList.add('on');
+    apiCall('prof_marcar_presenca', { idTurma: state.relatorioTurma, aula: state.relatorioAula, linhaAluno: linhaAluno, status: desejado ? 'P' : '' })
         .then(() => {
-            const al = (state.relatorioAlunos || []).find(a => a.linha === linhaAluno);
-            if (al) {
-                if (!al.presencas) al.presencas = [];
-                while (al.presencas.length <= state.relatorioAula - 1) al.presencas.push('');
-                al.presencas[state.relatorioAula - 1] = presente ? 'P' : '';
-            }
+            cb.checked = desejado;
+            try {
+                const al = (state.relatorioAlunos || []).find(a => a.linha === linhaAluno);
+                if (al) {
+                    if (!al.presencas) al.presencas = [];
+                    while (al.presencas.length <= state.relatorioAula - 1) al.presencas.push('');
+                    al.presencas[state.relatorioAula - 1] = desejado ? 'P' : '';
+                }
+            } catch (e) { /* estado local apenas */ }
         })
-        .catch(err => toast(err.message, 'erro'));
+        .catch(err => {
+            cb.checked = anterior;
+            toast(err.message, 'erro');
+        })
+        .finally(() => {
+            if (spinner) spinner.classList.remove('on');
+            cb.style.display = '';
+            delete cb.dataset.saving;
+        });
 };
 
 window.copiarAvisoFaltantes = function() {
-    const idTurma = state.relatorioTurma;
     const aula = state.relatorioAula;
     const alunos = state.relatorioAlunos || [];
-    // turma info: re-fetch from last modal? We need turma details. Store in state.
     const t = state.relatorioTurmaInfo;
-    // faltantes: not marked present, and unit is Digital School
     const faltantes = alunos.filter(al => {
         const pres = (al.presencas || [])[aula - 1] || '';
         const presente = pres === 'P' || pres === 'p' || pres === 'Sim' || pres === 'sim' || pres === 'X' || pres === 'x';
@@ -1597,31 +1618,37 @@ window.copiarAvisoFaltantes = function() {
         const u = String(al.unidade || '').toLowerCase();
         return u.includes('digital') || u.includes('digital school');
     });
-    if (!faltantes.length) { toast('Nenhum faltante da Digital School.', 'ok'); return; }
-    const nomeTurma = t ? t.nome : '';
-    const link = t ? (t.link || '') : '';
-    const horario = t ? (t.horario || '') : '';
-    const conteudo = (t && t.aulas) ? ((t.aulas.find(c => (c.n || 0) === aula) || {}).conteudo || '') : '';
-    const texto = 'Turma: ' + nomeTurma + '\\n' +
-        'Aula: ' + aula + (conteudo ? ' — ' + conteudo : '') + '\\n' +
-        'Horário: ' + horario + '\\n' +
-        'Link da aula: ' + (link || '(a combinar)') + '\\n\\n' +
-        'Alunos faltantes (Digital School) — favor fazer rechamada/contato:\\n' +
-        faltantes.map(f => '• ' + f.aluno + ' — ' + (f.telefone || '(sem telefone)')).join('\\n') + '\\n\\n' +
-        'Por favor, entrem em contato com esses alunos para rechamada.';
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(texto).then(() => toast('Aviso copiado para a área de transferência.', 'ok')).catch(() => fallbackCopy(texto));
+    let texto, mensagem;
+    if (!faltantes.length) {
+        texto = ' ';
+        mensagem = 'Nenhum faltante da Digital School. Área de transferência limpa.';
     } else {
-        fallbackCopy(texto);
+        const nomeTurma = t ? t.nome : '';
+        const link = t ? (t.link || '') : '';
+        const horario = t ? (t.horario || '') : '';
+        const conteudo = (t && t.aulas) ? ((t.aulas.find(c => (c.n || 0) === aula) || {}).conteudo || '') : '';
+        texto = 'Turma: ' + nomeTurma + '\n' +
+            'Aula: ' + aula + (conteudo ? ' — ' + conteudo : '') + '\n' +
+            'Horário: ' + horario + '\n' +
+            'Link da aula: ' + (link || '(a combinar)') + '\n\n' +
+            'Alunos faltantes (Digital School) — favor fazer rechamada/contato:\n' +
+            faltantes.map(f => '• ' + f.aluno + ' — ' + (f.telefone || '(sem telefone)')).join('\n') + '\n\n' +
+            'Por favor, entrem em contato com esses alunos para rechamada.';
+        mensagem = 'Aviso copiado para a área de transferência.';
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(texto).then(() => toast(mensagem, 'ok')).catch(() => fallbackCopy(texto, mensagem));
+    } else {
+        fallbackCopy(texto, mensagem);
     }
 };
 
-function fallbackCopy(texto) {
+function fallbackCopy(texto, mensagem) {
     const ta = document.createElement('textarea');
     ta.value = texto;
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand('copy'); toast('Aviso copiado.', 'ok'); } catch (e) { toast('Não foi possível copiar.', 'erro'); }
+    try { document.execCommand('copy'); toast(mensagem || 'Aviso copiado.', 'ok'); } catch (e) { toast('Não foi possível copiar.', 'erro'); }
     document.body.removeChild(ta);
 }
 
